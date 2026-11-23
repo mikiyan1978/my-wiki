@@ -117,6 +117,52 @@ SideStoreは端末内で完結する専用VPNを使って内部サービスと�
 
 ---
 
+## サインインが「503 Service Temporarily Unavailable」で失敗する場合(2026年11月確認の不具合と回避策)
+
+Apple側のGSA認証サーバーが、SideStoreが送信する `X-Mme-Client-Info` ヘッダー内の `macOS;` という文字列を拒否し、素のHTML(`503 Service Temporarily Unavailable ... Apple`)を返してくることがある([SideStore/SideStore#1745](https://github.com/SideStore/SideStore/issues/1745))。単なるApple側の一時障害に見えるが、実態はヘッダー内容が原因であることが多い。ユーザー側で見つかった未検証・非公式の回避策だが、複数人が成功を報告している。
+
+この不具合は連鎖することが多く、1つ直しても次のエラーが出る。順番に対処する:
+
+### 1. 503(ヘッダー拒否)への対処
+1. Settings → **User Customizations** → **On-Device Anisette** をOFF → アプリ再起動
+2. Settings → **Anisette Servers** → `SideStore (New)` または `https://mac-ani.jkcoxson.com` を選択
+3. 同じ画面で **Enable Auto Rotation** をOFF
+4. Settings → **Anisette Client Configuration** → **Remote Server Sync** → **Fetch**
+5. **Client Info** 欄の文字列中、`macOS;26.6;25F84` のような部分を `Mac OS X;26.6;25F84` に書き換える(`macOS` → `Mac OS X`。数字部分は現在のmacOSバージョン表記のままでよい。User Agentは変更不要)
+6. **Save as Overrides** をタップ
+7. **Reset adi.pb**(ヘッダー上書きを保持するオプションがあればONのまま)
+8. アプリを強制終了→再起動してサインインを再試行
+
+⚠️ **「Reset to Defaults」ボタンは絶対に押さない**(上書きしたヘッダーが `macOS;` に戻ってしまう)。
+
+### 2. `-22410`(Try again. -22410)への対処
+503は消えたがこのエラーに変わる場合、Client Infoがまだ古いmacOSバージョン表記(`10.12.6;16G29` など)になっていないか確認し、現行バージョン表記に直した上で、上記手順5〜8(Save as Overrides → Reset adi.pb)をもう一度やり直す。
+
+### 3. 証明書の上限超過(Revoke Certificates画面)への対処
+無料Apple IDは**開発証明書を同時に2つまで**しか持てない。新しい証明書を作ろうとすると、既存の証明書(iloaderやSideInstallerなど過去に使ったツールのもの)の一覧が出て失効を求められる。**現在使っていないツールの証明書を選んで Revoke** すればよい(そのツールで署名した過去のアプリは動かなくなるが、再署名すれば復活可能)。
+
+### 4. 「could not determine this device's UDID. Please replace your pairing using iloader」への対処
+SideStore自体の古いペアリングファイル解決バグ(UDID検出失敗)。iloaderでの再ペアリングを指示されるが、代わりに以下の方法でも直ることが報告されている([#1745](https://github.com/SideStore/SideStore/issues/1745) コメントFayeReagan):
+
+1. **lockdown形式**のペアリングファイルを先にインポート
+2. 続けて**RemotePairing形式**(`.rppairing` または拡張子を `.mobiledevicepairing` にリネームしたもの)のペアリングファイルをインポート
+
+Mac側で `pymobiledevice3` が使える場合、以下で両方の形式を自前生成できる:
+
+```bash
+pip install pymobiledevice3
+pymobiledevice3 lockdown save-pair-record lockdown_pairing.plist
+```
+
+RemotePairing形式は `~/.pymobiledevice3/remote_<UDID>.plist` に保存されている `public_key` / `private_key` / `peer_alt_irk` を、SideStoreが読む `identifier`(`uuid.uuid3(uuid.NAMESPACE_DNS, <ホスト名>)` で算出される固定値)/ `public_key` / `private_key` / `alt_irk` というキー名のplistに詰め替えれば作れる。
+
+両方をAirDropやiCloud Drive経由で端末に送り、SideStoreのペアリングファイル選択画面で**lockdown形式→RemotePairing形式の順**でインポートすると、UDID検出に成功することがある。
+
+### 5. 「Resign SideStore」(Signing certificate mismatch detected)への対処
+iloaderや手動のXcode署名など、SideStore以外のツールで現在インストールされている場合に出る。**「Resign Now」**を選び、拡張機能(ウィジェット等)がある場合は **「Keep App Extensions (Use Main Profile)」**(App ID枠を節約できる)を選べばよい。「The network connection was lost」で失敗してホーム画面に戻されても、これは再署名処理に伴う正常な一時的終了であることが多く、数秒待ってアプリを開き直せば完了している。
+
+---
+
 ## AltStore/Sideloadlyからの移行
 
 既存のAltStoreやSideloadlyでサイドロードしたアプリは、**元のアプリを削除せずに**同じ(または更新版の)IPAをSideStoreでサイドロードすれば、データを保持したままSideStoreの管理下に移行できる。
