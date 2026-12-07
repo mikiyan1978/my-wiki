@@ -245,9 +245,10 @@
 
 <dialog id="token-dialog">
   <h3>GitHub アクセストークン</h3>
-  <p>編集・保存するには "repo" 権限を持つ Personal Access Token が必要です。<br>
+  <p>閲覧だけならトークンは不要です。編集・保存するには、対象リポジトリ <code>my-wiki</code> に <code>Contents: Read and write</code> を付けた Fine-grained token（または <code>repo</code> 権限の classic token）が必要です。<br>
   GitHub → Settings → Developer settings → Personal access tokens で発行してください。<br>
-  トークンはこの端末のブラウザ内(localStorage)にのみ保存され、サーバーには送信されません。</p>
+  トークンはこの端末のブラウザ内(localStorage)に保存され、GitHub APIへの認証にだけ送信されます。</p>
+  <p id="token-status" class="status" role="status"></p>
   <input id="token-input" type="password" placeholder="ghp_xxxxxxxxxxxx">
   <div class="row-end">
     <button class="danger" onclick="clearToken()">削除</button>
@@ -262,32 +263,72 @@ const REPO = "my-wiki";
 const BRANCH = "main";
 const API = `https://api.github.com/repos/${OWNER}/${REPO}`;
 
-function getToken() { return localStorage.getItem("wiki_token") || ""; }
+function getToken() { return (localStorage.getItem("wiki_token") || "").trim(); }
 function openTokenDialog() {
   document.getElementById("token-input").value = getToken();
+  document.getElementById("token-status").textContent = "";
   document.getElementById("token-dialog").showModal();
 }
 function closeTokenDialog() { document.getElementById("token-dialog").close(); }
-function saveToken() {
+async function saveToken() {
   const v = document.getElementById("token-input").value.trim();
-  if (v) localStorage.setItem("wiki_token", v);
+  const status = document.getElementById("token-status");
+  if (!v) {
+    status.textContent = "トークンを入力してください。";
+    status.className = "status error";
+    return;
+  }
+  status.textContent = "認証を確認中...";
+  status.className = "status";
+  try {
+    const res = await fetch(API, {
+      headers: {
+        "Accept": "application/vnd.github+json",
+        "Authorization": "Bearer " + v
+      }
+    });
+    if (!res.ok) {
+      status.textContent = "認証に失敗しました (" + res.status + ")。期限切れ・対象リポジトリ・Contents権限を確認してください。";
+      status.className = "status error";
+      return;
+    }
+  } catch (e) {
+    status.textContent = "認証確認に失敗しました。通信状態を確認してください。";
+    status.className = "status error";
+    return;
+  }
+  localStorage.setItem("wiki_token", v);
+  status.textContent = "";
   closeTokenDialog();
   updateTokenBtn();
+  articleCache = null;
+  route();
 }
 function clearToken() {
   localStorage.removeItem("wiki_token");
   closeTokenDialog();
   updateTokenBtn();
+  articleCache = null;
+  route();
 }
 function updateTokenBtn() {
   document.getElementById("token-btn").textContent = getToken() ? "🔑 設定済み" : "🔑 設定";
 }
 
-function ghHeaders() {
+function ghHeaders(withAuth) {
   const h = { "Accept": "application/vnd.github+json" };
   const t = getToken();
-  if (t) h["Authorization"] = "token " + t;
+  if (withAuth && t) h["Authorization"] = "Bearer " + t;
   return h;
+}
+
+async function ghRead(url) {
+  const res = await fetch(url, { headers: ghHeaders(true) });
+  // 公開リポジトリなので、期限切れ等の保存済みトークンで閲覧まで止めない。
+  if (getToken() && (res.status === 401 || res.status === 403)) {
+    return fetch(url, { headers: ghHeaders(false) });
+  }
+  return res;
 }
 
 function b64EncodeUnicode(str) {
@@ -308,7 +349,7 @@ let articleCache = null;
 
 async function listArticles(force) {
   if (articleCache && !force) return articleCache;
-  const res = await fetch(`${API}/contents/articles?ref=${BRANCH}`, { headers: ghHeaders() });
+  const res = await ghRead(`${API}/contents/articles?ref=${BRANCH}`);
   if (res.status === 404) { articleCache = []; return []; }
   if (!res.ok) throw new Error("一覧取得に失敗しました (" + res.status + ")");
   const data = await res.json();
@@ -321,7 +362,7 @@ async function listArticles(force) {
 }
 
 async function getArticle(slug) {
-  const res = await fetch(`${API}/contents/articles/${encodeURIComponent(slug)}.md?ref=${BRANCH}`, { headers: ghHeaders() });
+  const res = await ghRead(`${API}/contents/articles/${encodeURIComponent(slug)}.md?ref=${BRANCH}`);
   if (!res.ok) throw new Error("記事の取得に失敗しました (" + res.status + ")");
   const data = await res.json();
   const content = b64DecodeUnicode(data.content.replace(/\n/g, ""));
@@ -340,7 +381,7 @@ async function saveArticle(slug, content, sha) {
   if (sha) body.sha = sha;
   const res = await fetch(`${API}/contents/articles/${encodeURIComponent(slug)}.md`, {
     method: "PUT",
-    headers: { ...ghHeaders(), "Content-Type": "application/json" },
+    headers: { ...ghHeaders(true), "Content-Type": "application/json" },
     body: JSON.stringify(body)
   });
   if (!res.ok) {
@@ -356,7 +397,7 @@ async function deleteArticle(slug, sha) {
   if (!t) { openTokenDialog(); throw new Error("トークンを設定してください"); }
   const res = await fetch(`${API}/contents/articles/${encodeURIComponent(slug)}.md`, {
     method: "DELETE",
-    headers: { ...ghHeaders(), "Content-Type": "application/json" },
+    headers: { ...ghHeaders(true), "Content-Type": "application/json" },
     body: JSON.stringify({ message: "delete: " + slug, sha, branch: BRANCH })
   });
   if (!res.ok) throw new Error("削除に失敗しました (" + res.status + ")");
