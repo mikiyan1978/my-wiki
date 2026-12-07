@@ -12,7 +12,7 @@ https://mikiyan1978.github.io/my-wiki/
 2. 右上の「🔑 設定」をクリックし、GitHubのPersonal Access Token(PAT)を入力して保存
    - トークン発行: GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens (または Tokens classic)
    - 権限は `repo`(classicの場合)、または Fine-grained で対象リポジトリに `Contents: Read and write` を付与
-   - トークンはこの端末のブラウザ(localStorage)にのみ保存され、どこにも送信されません
+   - トークンはこの端末のブラウザ(localStorage)に保存され、GitHub APIへの認証にだけ送信されます。閲覧だけならトークンは不要です
 3. 「＋ 新規記事」またはページ上の「編集」から記事を書いて保存すると、このリポジトリに直接コミットされます
 
 ## 注意
